@@ -51,3 +51,9 @@ A concurrent Java 17 + PostgreSQL transaction processing engine supporting `DEPO
    docker exec -i banking-postgres psql -U bank_user -d banking_db < sql/03_reports.sql
    docker exec -i banking-postgres psql -U bank_user -d banking_db < sql/04_explain_analyze.sql
    ```
+
+5. Launch the Live Operations Web Console (Frontend + REST API):
+   ```bash
+   mvn compile exec:java -Dexec.mainClass="com.bank.engine.web.BankingWebServer"
+   ```
+   Then open `http://localhost:8080` in your browser (pass `-Dweb.port=8085` to use an alternate port).

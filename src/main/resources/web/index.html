@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Banking Transaction Engine — Live Operations Console</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app-shell">
+    <header class="topbar">
+        <div class="brand">
+            <div class="brand-badge">BT</div>
+            <div>
+                <h1>Banking Transaction Engine</h1>
+                <p class="subtitle">Java 17 &bull; Plain JDBC + HikariCP &bull; PostgreSQL Pessimistic Locking Console</p>
+            </div>
+        </div>
+        <div class="topbar-actions">
+            <span id="healthBadge" class="status-pill status-pending">
+                <span class="dot"></span>
+                <span id="healthText">Checking DB...</span>
+            </span>
+            <button id="refreshAllBtn" class="btn btn-secondary" type="button">Refresh Live Data</button>
+        </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="System Overview">
+        <article class="kpi-card">
+            <span class="kpi-label">Active Accounts</span>
+            <strong id="kpiActive" class="kpi-value">--</strong>
+            <span id="kpiCustomers" class="kpi-sub">-- customers</span>
+        </article>
+        <article class="kpi-card">
+            <span class="kpi-label">Frozen Accounts</span>
+            <strong id="kpiFrozen" class="kpi-value text-amber">--</strong>
+            <span class="kpi-sub">Validation guarded</span>
+        </article>
+        <article class="kpi-card">
+            <span class="kpi-label">Total Liquidity</span>
+            <strong id="kpiLiquidity" class="kpi-value text-cyan">--</strong>
+            <span class="kpi-sub">Across all accounts</span>
+        </article>
+        <article class="kpi-card">
+            <span class="kpi-label">Processed Transactions</span>
+            <strong id="kpiTotalTxns" class="kpi-value">--</strong>
+            <span id="kpiSuccessCount" class="kpi-sub">-- successful</span>
+        </article>
+        <article class="kpi-card">
+            <span class="kpi-label">Rejected / Failed</span>
+            <strong id="kpiNonSuccess" class="kpi-value text-rose">--</strong>
+            <span id="kpiNonSuccessSplit" class="kpi-sub">-- rejected &bull; -- failed</span>
+        </article>
+    </section>
+
+    <main class="main-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Live Transaction Terminal</h2>
+                    <p>Execute atomic JDBC transactions with two-layer idempotency</p>
+                </div>
+                <div class="segmented" id="txnTypeSwitch" role="tablist">
+                    <button type="button" class="seg-btn active" data-type="TRANSFER">TRANSFER</button>
+                    <button type="button" class="seg-btn" data-type="DEPOSIT">DEPOSIT</button>
+                    <button type="button" class="seg-btn" data-type="WITHDRAWAL">WITHDRAWAL</button>
+                </div>
+            </div>
+
+            <div class="preset-bar">
+                <span class="preset-title">Quick Scenarios:</span>
+                <button type="button" class="chip" data-preset="transfer">Active Transfer</button>
+                <button type="button" class="chip" data-preset="deposit">Active Deposit</button>
+                <button type="button" class="chip chip-warn" data-preset="frozen">Frozen Account</button>
+                <button type="button" class="chip chip-danger" data-preset="overdraft">Overdraft Test</button>
+            </div>
+
+            <form id="txnForm" class="txn-form">
+                <div class="field-row">
+                    <div class="field field-grow">
+                        <label for="txnIdInput">Transaction ID (Idempotency Key)</label>
+                        <div class="input-with-actions">
+                            <input id="txnIdInput" type="text" placeholder="Auto-generated if blank" autocomplete="off">
+                            <button id="genTxnIdBtn" type="button" class="btn btn-ghost" title="Generate new ID">New ID</button>
+                            <button id="replayTxnIdBtn" type="button" class="btn btn-ghost" title="Reuse last transaction ID to test idempotency" disabled>Replay Last</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="field-row two-col">
+                    <div class="field" id="sourceField">
+                        <label for="sourceInput">Source Account</label>
+                        <input id="sourceInput" type="text" value="ACC0001" placeholder="e.g. ACC0001" autocomplete="off">
+                    </div>
+                    <div class="field" id="destField">
+                        <label for="destInput">Destination Account</label>
+                        <input id="destInput" type="text" value="ACC0002" placeholder="e.g. ACC0002" autocomplete="off">
+                    </div>
+                </div>
+
+                <div class="field-row two-col align-end">
+                    <div class="field">
+                        <label for="amountInput">Amount (INR &#8377;)</label>
+                        <input id="amountInput" type="number" step="0.01" value="1500.00" required>
+                    </div>
+                    <div class="field">
+                        <button id="submitTxnBtn" type="submit" class="btn btn-primary full-width">Execute Transaction</button>
+                    </div>
+                </div>
+            </form>
+
+            <div id="txnResultBox" class="result-banner hidden"></div>
+
+            <div class="divider"></div>
+
+            <div class="race-demo">
+                <div class="race-header">
+                    <div>
+                        <h3>Concurrency Race Condition Test</h3>
+                        <p>Fires &#8377;7,000 &amp; &#8377;5,000 simultaneous withdrawals on &#8377;10,000 balance (<code>SELECT ... FOR UPDATE</code>)</p>
+                    </div>
+                    <button id="runRaceBtn" type="button" class="btn btn-accent">Run Live Race</button>
+                </div>
+                <div id="raceResultBox" class="race-result hidden"></div>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Multi-Threaded Benchmark Suite</h2>
+                    <p>Deterministic workload across 1, 5, 10, and 20 concurrent worker threads</p>
+                </div>
+            </div>
+
+            <div class="benchmark-controls">
+                <div class="field">
+                    <label for="benchCountSelect">Workload Size</label>
+                    <select id="benchCountSelect">
+                        <option value="1000">1,000 transactions (Quick ~1s)</option>
+                        <option value="5000" selected>5,000 transactions (~4s)</option>
+                        <option value="10000">10,000 transactions (~12s)</option>
+                        <option value="50000">50,000 transactions (Full Suite ~3.5m)</option>
+                    </select>
+                </div>
+                <button id="runBenchBtn" type="button" class="btn btn-primary">Run Live Benchmark</button>
+            </div>
+
+            <div id="benchStatus" class="bench-status hidden"></div>
+
+            <div id="benchChart" class="tps-chart"></div>
+
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                    <tr>
+                        <th>Workers</th>
+                        <th>Time (ms)</th>
+                        <th>Success</th>
+                        <th>Failed</th>
+                        <th>Rejected</th>
+                        <th>TPS</th>
+                    </tr>
+                    </thead>
+                    <tbody id="benchTableBody">
+                    <tr>
+                        <td colspan="6" class="empty-cell">Click "Run Live Benchmark" to execute and measure live TPS.</td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <section class="bottom-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Accounts Explorer</h2>
+                    <p>Click any row to load its Account ID into the terminal</p>
+                </div>
+                <div class="filter-bar">
+                    <input id="accountSearchInput" type="search" placeholder="Search ACC0001 / Customer..." autocomplete="off">
+                    <select id="accountStatusSelect">
+                        <option value="ALL">All Statuses</option>
+                        <option value="ACTIVE">ACTIVE</option>
+                        <option value="FROZEN">FROZEN</option>
+                    </select>
+                </div>
+            </div>
+            <div class="table-wrap tall-table">
+                <table class="data-table interactive-rows">
+                    <thead>
+                    <tr>
+                        <th>Account ID</th>
+                        <th>Customer</th>
+                        <th>Balance (&#8377;)</th>
+                        <th>Status</th>
+                    </tr>
+                    </thead>
+                    <tbody id="accountsTableBody">
+                    <tr><td colspan="4" class="empty-cell">Loading accounts...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Transaction &amp; Audit Ledger</h2>
+                    <p>Most recent persisted records and audit latencies</p>
+                </div>
+                <div class="filter-bar">
+                    <select id="txnStatusSelect">
+                        <option value="ALL">All Outcomes</option>
+                        <option value="SUCCESS">SUCCESS</option>
+                        <option value="FAILED">FAILED</option>
+                        <option value="REJECTED">REJECTED</option>
+                    </select>
+                </div>
+            </div>
+            <div class="table-wrap tall-table">
+                <table class="data-table">
+                    <thead>
+                    <tr>
+                        <th>Transaction ID</th>
+                        <th>Type</th>
+                        <th>Accounts</th>
+                        <th>Amount</th>
+                        <th>Status</th>
+                        <th>Latency</th>
+                    </tr>
+                    </thead>
+                    <tbody id="txnsTableBody">
+                    <tr><td colspan="6" class="empty-cell">Loading transactions...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </section>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
